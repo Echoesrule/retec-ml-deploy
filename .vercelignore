@@ -1,0 +1,9 @@
+tests/
+artifacts/
+__pycache__/
+.pytest_cache/
+requirements-dev.txt
+requirements.lock.txt
+Dockerfile
+.dockerignore
+render.yaml

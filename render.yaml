@@ -1,0 +1,9 @@
+# Render Blueprint: New + > Blueprint, point at your GitHub repo.
+# Free-tier limits change; check Render's current docs before relying on them.
+services:
+  - type: web
+    name: retec-ml-projects
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true

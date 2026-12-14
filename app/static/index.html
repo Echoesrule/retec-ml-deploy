@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RETEC · ML Projects</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#16202a;--mut:#5b6773;--line:#dfe3e8;--acc:#0b6e4f;--warn:#9a5b00;--warnbg:#fff4e0}
+@media (prefers-color-scheme:dark){:root{--bg:#10151b;--card:#18202a;--ink:#e8edf2;--mut:#9aa7b4;--line:#2a3541;--acc:#43c59e;--warn:#f0b35a;--warnbg:#2b2312}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:20px 16px 8px;max-width:860px;margin:auto}h1{margin:0;font-size:22px}p.sub{margin:4px 0 0;color:var(--mut)}
+nav{display:flex;flex-wrap:wrap;gap:6px;max-width:860px;margin:12px auto;padding:0 16px}
+nav button{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 12px;border-radius:8px;cursor:pointer;font:inherit}
+nav button[aria-selected=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
+main{max-width:860px;margin:auto;padding:0 16px 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+label{display:flex;flex-direction:column;font-size:13px;color:var(--mut);gap:4px}
+input,select,textarea{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+textarea{grid-column:1/-1;min-height:90px}
+.go{grid-column:1/-1;padding:10px 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}
+.res{margin-top:14px}.big{font-size:26px;font-weight:650}.warn{background:var(--warnbg);color:var(--warn);padding:8px 10px;border-radius:8px;margin-top:8px;font-size:13px}
+.err{color:#c0392b}.note{color:var(--mut);font-size:13px;margin-top:8px}
+.desc{color:var(--mut);margin:0 0 12px}
+</style>
+</head>
+<body>
+<header><h1>RETEC · Machine Learning Projects</h1><p class="sub">Educational demos. Predictions are estimates, can be wrong, and must not be used for real decisions.</p></header>
+<nav id="tabs" role="tablist"></nav>
+<main><div class="card"><p class="desc" id="desc"></p><form id="form"></form><div class="res" id="res" aria-live="polite"></div></div></main>
+<script>
+const L=["Low","Medium","High"];
+const num=(n,l,v,min,max,step)=>({n,l,t:"number",v,min,max,step:step||1});
+const sel=(n,l,opts,v)=>({n,l,t:"select",opts,v:v||opts[0]});
+const TABS={
+ student:{title:"Student score",desc:"Predict an exam score (regression) from study habits and context.",url:"/predict/student",fields:[
+  num("Hours_Studied","Hours studied / week",20,0,80),num("Attendance","Attendance %",85,0,100),num("Previous_Scores","Previous scores",75,0,100),
+  num("Tutoring_Sessions","Tutoring sessions",1,0,20),num("Sleep_Hours","Sleep hours",7,2,14),num("Physical_Activity","Physical activity h/week",3,0,14),
+  sel("Parental_Involvement","Parental involvement",L,"Medium"),sel("Access_to_Resources","Access to resources",L,"Medium"),sel("Motivation_Level","Motivation",L,"Medium")],
+  show:r=>`<div class="big">${r.predicted_score} / 100</div><div>90% interval: ${r.interval_90[0]} – ${r.interval_90[1]}</div>`},
+ churn:{title:"Customer churn",desc:"Estimate churn risk for a telecom customer.",url:"/predict/churn",fields:[
+  num("tenure","Tenure (months)",6,0,100),num("MonthlyCharges","Monthly charges",70,0,500,.01),sel("SeniorCitizen","Senior citizen",["0","1"]),
+  sel("Contract","Contract",["Month-to-month","One year","Two year"]),sel("InternetService","Internet",["Fiber optic","DSL","No"]),
+  sel("PaymentMethod","Payment",["Electronic check","Mailed check","Bank transfer (automatic)","Credit card (automatic)"]),
+  sel("TechSupport","Tech support",["No","Yes","No internet service"]),sel("OnlineSecurity","Online security",["No","Yes","No internet service"]),sel("PaperlessBilling","Paperless billing",["Yes","No"])],
+  show:r=>`<div class="big">${(r.churn_probability*100).toFixed(1)}% churn risk</div><div>${r.flag_for_retention_offer?"Above":"Below"} the retention threshold (${(r.threshold*100).toFixed(0)}%)</div>`},
+ spam:{title:"SMS spam",desc:"Classify a text message as spam or ham.",url:"/predict/spam",fields:[{n:"text",l:"Message",t:"textarea",v:"Congratulations! You won a FREE prize. Call now to claim your cash."}],
+  show:r=>`<div class="big">${r.label.toUpperCase()}</div><div>P(spam) = ${r.spam_probability}</div>`},
+ segment:{title:"Customer segment",desc:"Assign a mall customer to a segment (K-Means).",url:"/predict/segment",fields:[
+  num("Age","Age",30,13,100),num("Annual_Income_k","Annual income (k$)",80,0,1000),num("Spending_Score","Spending score (1-100)",70,1,100)],
+  show:r=>`<div class="big">Segment ${r.cluster}</div><div>${r.profile.name} · ${r.profile.n} similar customers in training data</div>`},
+ house:{title:"House price (demo)",desc:"Estimate a sale price. Trained on SYNTHETIC data: a demo of the method, not a valuation.",url:"/predict/house",fields:[
+  num("GrLivArea","Living area (sq ft)",1800,200,10000),num("OverallQual","Overall quality (1-10)",3,1,10),num("YearBuilt","Year built",1995,1800,2030),
+  num("TotalBsmtSF","Basement sq ft",800,0,6000),num("LotArea","Lot area",5000,500,100000),sel("MSZoning","Zoning",["RL","RM","RH","FV","C"])],
+  show:r=>`<div class="big">$${r.estimated_price.toLocaleString()}</div><div>90% interval: $${r.interval_90[0].toLocaleString()} – $${r.interval_90[1].toLocaleString()}</div>`}
+};
+const tabs=document.getElementById("tabs"),form=document.getElementById("form"),res=document.getElementById("res"),desc=document.getElementById("desc");
+let cur="student";
+function render(){
+ [...tabs.children].forEach(b=>b.setAttribute("aria-selected",b.dataset.k===cur));
+ const T=TABS[cur];desc.textContent=T.desc;res.innerHTML="";form.innerHTML="";
+ T.fields.forEach(f=>{const lab=document.createElement("label");lab.textContent=f.l;let el;
+  if(f.t==="select"){el=document.createElement("select");f.opts.forEach(o=>{const op=document.createElement("option");op.value=o;op.textContent=o;if(o===f.v)op.selected=true;el.appendChild(op)})}
+  else if(f.t==="textarea"){el=document.createElement("textarea");el.value=f.v;el.maxLength=2000}
+  else{el=document.createElement("input");el.type="number";el.value=f.v;el.min=f.min;el.max=f.max;el.step=f.step}
+  el.name=f.n;lab.appendChild(el);form.appendChild(lab)});
+ const b=document.createElement("button");b.className="go";b.textContent="Predict";b.type="submit";form.appendChild(b);
+}
+Object.entries(TABS).forEach(([k,t])=>{const b=document.createElement("button");b.textContent=t.title;b.dataset.k=k;b.role="tab";b.onclick=()=>{cur=k;render()};tabs.appendChild(b)});
+form.addEventListener("submit",async e=>{e.preventDefault();const T=TABS[cur],body={};
+ T.fields.forEach(f=>{const el=form.elements[f.n];body[f.n]=f.t==="number"?Number(el.value):(f.n==="SeniorCitizen"?Number(el.value):el.value)});
+ res.textContent="Working…";
+ try{const r=await fetch(T.url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await r.json();
+  if(!r.ok){const msg=Array.isArray(j.detail)?j.detail.map(d=>d.loc.slice(-1)[0]+": "+d.msg).join("; "):(j.detail||"Request failed");res.innerHTML="";const d=document.createElement("div");d.className="err";d.textContent="Invalid input — "+msg;res.appendChild(d);return}
+  res.innerHTML=T.show(j);(j.warnings||[]).forEach(w=>{const d=document.createElement("div");d.className="warn";d.textContent=w;res.appendChild(d)});
+  if(j.note){const n=document.createElement("div");n.className="note";n.textContent=j.note;res.appendChild(n)}
+ }catch(err){res.textContent="Network error: "+err.message}});
+render();
+</script>
+</body></html>
