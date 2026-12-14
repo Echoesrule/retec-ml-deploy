@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RETEC · ML Projects</title>
+<title>ML Projects</title>
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--ink:#16202a;--mut:#5b6773;--line:#dfe3e8;--acc:#0b6e4f;--warn:#9a5b00;--warnbg:#fff4e0}
 @media (prefers-color-scheme:dark){:root{--bg:#10151b;--card:#18202a;--ink:#e8edf2;--mut:#9aa7b4;--line:#2a3541;--acc:#43c59e;--warn:#f0b35a;--warnbg:#2b2312}}
@@ -21,10 +21,22 @@ textarea{grid-column:1/-1;min-height:90px}
 .res{margin-top:14px}.big{font-size:26px;font-weight:650}.warn{background:var(--warnbg);color:var(--warn);padding:8px 10px;border-radius:8px;margin-top:8px;font-size:13px}
 .err{color:#c0392b}.note{color:var(--mut);font-size:13px;margin-top:8px}
 .desc{color:var(--mut);margin:0 0 12px}
+.model-info{margin-top:12px;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:8px;font-size:13px}
+.model-info h3{margin:0 0 6px;font-size:14px;color:var(--acc)}
+.model-info p{margin:2px 0;color:var(--mut)}
+.model-info .meta{display:flex;gap:16px;margin-top:6px;flex-wrap:wrap}
+.model-info .meta b{color:var(--ink)}
+.feat{margin-top:8px;font-size:12px}
+.feat b{color:var(--ink)}
+.feat span{display:inline-block;margin-right:10px}
+.pos{color:var(--acc)}
+.neg{color:#b05757}
+.inputs{margin-top:10px;font-size:12px;color:var(--mut);max-height:120px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:8px;background:var(--bg)}
+.inputs b{color:var(--ink);display:block;margin-bottom:4px}
 </style>
 </head>
 <body>
-<header><h1>RETEC · Machine Learning Projects</h1><p class="sub">Educational demos. Predictions are estimates, can be wrong, and must not be used for real decisions.</p></header>
+<header><h1>ML Projects</h1><p class="sub">Educational demos. Predictions are estimates, can be wrong, and must not be used for real decisions.</p></header>
 <nav id="tabs" role="tablist"></nav>
 <main><div class="card"><p class="desc" id="desc"></p><form id="form"></form><div class="res" id="res" aria-live="polite"></div></div></main>
 <script>
@@ -73,6 +85,13 @@ form.addEventListener("submit",async e=>{e.preventDefault();const T=TABS[cur],bo
   if(!r.ok){const msg=Array.isArray(j.detail)?j.detail.map(d=>d.loc.slice(-1)[0]+": "+d.msg).join("; "):(j.detail||"Request failed");res.innerHTML="";const d=document.createElement("div");d.className="err";d.textContent="Invalid input — "+msg;res.appendChild(d);return}
   res.innerHTML=T.show(j);(j.warnings||[]).forEach(w=>{const d=document.createElement("div");d.className="warn";d.textContent=w;res.appendChild(d)});
   if(j.note){const n=document.createElement("div");n.className="note";n.textContent=j.note;res.appendChild(n)}
+  if(j.how_it_works){const d=document.createElement("div");d.className="model-info";d.innerHTML=`<h3>How it works</h3><p>${j.how_it_works}</p>`;res.appendChild(d)}
+  if(j.model){const m=j.model;const d=document.createElement("div");d.className="model-info";
+    let metrics="";if(m.metrics_holdout){const kv=Object.entries(m.metrics_holdout).map(([k,v])=>`<b>${k}</b>: ${typeof v==="number"?v.toFixed(4):v}`).join(" · ");metrics=`<div><b>Holdout metrics:</b> ${kv}</div>`}
+    d.innerHTML=`<h3>Model</h3>${metrics}<div class="meta"><b>Algorithm:</b> ${m.algorithm||"—"}<b>Task:</b> ${m.task||"—"}<b>Trained:</b> ${m.trained_at||"—"}<b>Sklearn:</b> ${m.sklearn_version||"—"}</div>`;res.appendChild(d)}
+  if(j.feature_contributions&&Object.keys(j.feature_contributions).length){const fc=j.feature_contributions;const items=Object.entries(fc).map(([k,v])=>`<span class="${v>=0?"pos":"neg"}">${k}: ${v>=0?"+":""}${v}</span>`).join("");
+    const d=document.createElement("div");d.className="feat";d.innerHTML=`<b>Top contributing features:</b> ${items}`;res.appendChild(d)}
+  if(j.input){const d=document.createElement("div");d.className="inputs";d.innerHTML="<b>Input sent:</b> "+JSON.stringify(j.input);res.appendChild(d)}
  }catch(err){res.textContent="Network error: "+err.message}});
 render();
 </script>

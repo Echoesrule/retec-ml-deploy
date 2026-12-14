@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="RETEC ML Projects API", version="1.0.0", lifespan=lifespan,
+app = FastAPI(title="ML Projects API", version="1.0.0", lifespan=lifespan,
               description="Educational ML demos. Predictions are estimates and can be wrong.")
 
 
@@ -77,6 +77,44 @@ def out_of_range(model: str, values: dict) -> list[str]:
         if v is not None and not (lo <= v <= hi):
             warns.append(f"{feat}={v} is outside the training range [{lo:g}, {hi:g}]; the prediction may be unreliable.")
     return warns
+
+
+MODEL_DESCRIPTIONS = {
+    "student": "Ridge regression predicts an exam score (0–100) from study habits and context. Trained on 6,607 students with a split-conformal 90% interval.",
+    "churn": "Logistic regression estimates the probability a telecom customer cancels (churns). Uses a cost-based retention threshold (assumed costs: missed churner 300, unneeded offer 30).",
+    "spam": "Word + character TF-IDF with Logistic Regression classifies an SMS as spam or ham. Threshold 0.5.",
+    "segments": "StandardScaler + K-Means (k=5) assigns a mall customer to one of 5 descriptive segments based on age, income, and spending score.",
+    "house": "Ridge regression estimates a house sale price. DEMO: trained on synthetic data — not a real valuation.",
+}
+
+
+def trained_at_readable() -> str:
+    """Human-readable 'trained at' timestamp from metadata, or 'unknown'."""
+    try:
+        import datetime
+        ts = STATE["meta"].get("trained_at_unix")
+        if ts is None:
+            return "unknown"
+        return datetime.datetime.utcfromtimestamp(int(ts)).strftime("%Y-%m-%d %H:%M UTC")
+    except Exception:
+        return "unknown"
+
+
+def model_summary(name: str) -> dict:
+    """Public-facing summary for a model: what it does, algorithm, metrics, trained at."""
+    meta = model_meta(name)
+    if not meta:
+        return None
+    return {
+        "name": name,
+        "description": MODEL_DESCRIPTIONS.get(name, ""),
+        "algorithm": meta.get("model"),
+        "task": meta.get("task"),
+        "metrics_holdout": meta.get("metrics_holdout"),
+        "trained_at": trained_at_readable(),
+        "sklearn_version": STATE["meta"].get("sklearn_version"),
+        "limits": meta.get("limits"),
+    }
 
 
 def model_meta(name: str) -> dict:
@@ -167,6 +205,12 @@ def models():
     return STATE["meta"]["models"]
 
 
+@api.get("/info")
+def info():
+    """Overview of all deployed models: what each does, algorithm, metrics, trained at."""
+    return {"models": [model_summary(n) for n in ["student", "churn", "spam", "segments", "house"]]}
+
+
 @api.get("/models/{name}")
 def model_detail(name: str):
     """Detailed metadata for a single model: algorithm, metrics, limits, training ranges."""
@@ -202,7 +246,9 @@ def predict_student(x: StudentIn):
             "algorithm": meta.get("model"),
             "task": meta.get("task"),
             "metrics_holdout": meta.get("metrics_holdout"),
+            "trained_at": trained_at_readable(),
         },
+        "how_it_works": MODEL_DESCRIPTIONS["student"],
         "feature_contributions": feature_contributions("student", row),
         "note": "Estimate only. The interval is an average-case width; a few students are missed by much more. Not an educational decision.",
     }
@@ -225,7 +271,9 @@ def predict_churn(x: ChurnIn):
             "task": meta.get("task"),
             "metrics_holdout": meta.get("metrics_holdout"),
             "cost_assumptions": meta.get("cost_assumptions"),
+            "trained_at": trained_at_readable(),
         },
+        "how_it_works": MODEL_DESCRIPTIONS["churn"],
         "feature_contributions": feature_contributions("churn", row),
         "note": "Risk estimate, not certainty. Threshold comes from assumed costs (see /models).",
     }
@@ -246,7 +294,9 @@ def predict_spam(x: SpamIn):
             "algorithm": meta.get("model"),
             "task": meta.get("task"),
             "metrics_holdout": meta.get("metrics_holdout"),
+            "trained_at": trained_at_readable(),
         },
+        "how_it_works": MODEL_DESCRIPTIONS["spam"],
         "feature_contributions": feature_contributions("spam", row),
         "note": "Classifications can be wrong; obfuscated spam (e.g. 'fr33 pr1ze') is often missed.",
     }
@@ -267,7 +317,9 @@ def predict_segment(x: SegmentIn):
             "algorithm": meta.get("model"),
             "task": meta.get("task"),
             "train_ranges": meta.get("train_ranges"),
+            "trained_at": trained_at_readable(),
         },
+        "how_it_works": MODEL_DESCRIPTIONS["segments"],
         "note": "Descriptive segments from 200 customers; k is a modelling choice.",
     }
 
@@ -286,7 +338,9 @@ def predict_house(x: HouseIn):
             "algorithm": meta.get("model"),
             "task": meta.get("task"),
             "metrics_holdout": meta.get("metrics_holdout"),
+            "trained_at": trained_at_readable(),
         },
+        "how_it_works": MODEL_DESCRIPTIONS["house"],
         "feature_contributions": feature_contributions("house", pd.DataFrame([x.model_dump()])),
     }
 
