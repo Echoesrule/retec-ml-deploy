@@ -42,7 +42,7 @@ def load_artifacts():
 
 
 def ensure_loaded():
-    """Load models on first use. Works on serverless hosts that never run lifespan/startup events."""
+    """Load models on first use. Works on serverless hosts that never run startup events."""
     if "meta" in STATE:
         return
     with _LOCK:
@@ -77,6 +77,38 @@ def out_of_range(model: str, values: dict) -> list[str]:
         if v is not None and not (lo <= v <= hi):
             warns.append(f"{feat}={v} is outside the training range [{lo:g}, {hi:g}]; the prediction may be unreliable.")
     return warns
+
+
+def model_meta(name: str) -> dict:
+    """Return the saved metadata block for a model (algorithm, metrics, limits)."""
+    return STATE["meta"]["models"].get(name, {})
+
+
+def feature_contributions(model_name: str, row: pd.DataFrame) -> dict:
+    """Best-effort: return per-feature contributions for linear models.
+
+    ColumnTransformer pipelines don't always expose original feature names after
+    transform, so this is a best-effort approximation: for pipelines with a
+    ``prep`` ColumnTransformer and a linear final estimator (``coef_``), we
+    multiply transformed input by coefficients and report the top contributors.
+    """
+    model = STATE.get(model_name)
+    if model is None:
+        return {}
+    try:
+        steps = dict(model.named_steps)
+        prep = steps.get("prep")
+        est = steps.get("model")
+        if prep is None or est is None or not hasattr(est, "coef_"):
+            return {}
+        Xt = prep.transform(row)
+        names = prep.get_feature_names_out()
+        coefs = est.coef_.ravel()
+        contrib = np.asarray(Xt).ravel() * coefs
+        order = np.argsort(np.abs(contrib))[::-1][:5]
+        return {str(names[i]): round(float(contrib[i]), 4) for i in order if abs(contrib[i]) > 1e-9}
+    except Exception:
+        return {}
 
 
 # ---------------- schemas (validation = the API's first line of defence) ----------------
@@ -135,31 +167,89 @@ def models():
     return STATE["meta"]["models"]
 
 
+@api.get("/models/{name}")
+def model_detail(name: str):
+    """Detailed metadata for a single model: algorithm, metrics, limits, training ranges."""
+    meta = model_meta(name)
+    if not meta:
+        return {"error": f"unknown model '{name}'"}
+    return {
+        "model": name,
+        "algorithm": meta.get("model"),
+        "task": meta.get("task"),
+        "metrics_holdout": meta.get("metrics_holdout"),
+        "threshold": meta.get("threshold"),
+        "cost_assumptions": meta.get("cost_assumptions"),
+        "train_ranges": meta.get("train_ranges"),
+        "n_train": meta.get("n_train"),
+        "limits": meta.get("limits"),
+        "sklearn_version": STATE["meta"].get("sklearn_version"),
+    }
+
+
 @api.post("/predict/student")
 def predict_student(x: StudentIn):
     row = pd.DataFrame([x.model_dump()])
     pred = float(np.clip(STATE["student"].predict(row)[0], 0, 100))
     half = STATE["meta"]["models"]["student"]["interval_90_halfwidth"]
-    return {"predicted_score": round(pred, 1), "interval_90": [round(max(0, pred - half), 1), round(min(100, pred + half), 1)],
-            "warnings": out_of_range("student", x.model_dump()),
-            "note": "Estimate only. The interval is an average-case width; a few students are missed by much more. Not an educational decision."}
+    meta = model_meta("student")
+    return {
+        "predicted_score": round(pred, 1),
+        "interval_90": [round(max(0, pred - half), 1), round(min(100, pred + half), 1)],
+        "warnings": out_of_range("student", x.model_dump()),
+        "input": x.model_dump(),
+        "model": {
+            "algorithm": meta.get("model"),
+            "task": meta.get("task"),
+            "metrics_holdout": meta.get("metrics_holdout"),
+        },
+        "feature_contributions": feature_contributions("student", row),
+        "note": "Estimate only. The interval is an average-case width; a few students are missed by much more. Not an educational decision.",
+    }
 
 
 @api.post("/predict/churn")
 def predict_churn(x: ChurnIn):
-    p = float(STATE["churn"].predict_proba(pd.DataFrame([x.model_dump()]))[0, 1])
+    row = pd.DataFrame([x.model_dump()])
+    p = float(STATE["churn"].predict_proba(row)[0, 1])
     thr = STATE["meta"]["models"]["churn"]["threshold"]
-    return {"churn_probability": round(p, 3), "flag_for_retention_offer": p >= thr, "threshold": round(thr, 3),
-            "warnings": out_of_range("churn", x.model_dump()),
-            "note": "Risk estimate, not certainty. Threshold comes from assumed costs (see /models)."}
+    meta = model_meta("churn")
+    return {
+        "churn_probability": round(p, 3),
+        "flag_for_retention_offer": p >= thr,
+        "threshold": round(thr, 3),
+        "warnings": out_of_range("churn", x.model_dump()),
+        "input": x.model_dump(),
+        "model": {
+            "algorithm": meta.get("model"),
+            "task": meta.get("task"),
+            "metrics_holdout": meta.get("metrics_holdout"),
+            "cost_assumptions": meta.get("cost_assumptions"),
+        },
+        "feature_contributions": feature_contributions("churn", row),
+        "note": "Risk estimate, not certainty. Threshold comes from assumed costs (see /models).",
+    }
 
 
 @api.post("/predict/spam")
 def predict_spam(x: SpamIn):
     p = float(STATE["spam"].predict_proba([x.text])[0, 1])
     thr = STATE["meta"]["models"]["spam"]["threshold"]
-    return {"label": "spam" if p >= thr else "ham", "spam_probability": round(p, 3),
-            "note": "Classifications can be wrong; obfuscated spam (e.g. 'fr33 pr1ze') is often missed."}
+    meta = model_meta("spam")
+    row = pd.DataFrame({"text": [x.text]})
+    return {
+        "label": "spam" if p >= thr else "ham",
+        "spam_probability": round(p, 3),
+        "threshold": thr,
+        "input": {"text": x.text},
+        "model": {
+            "algorithm": meta.get("model"),
+            "task": meta.get("task"),
+            "metrics_holdout": meta.get("metrics_holdout"),
+        },
+        "feature_contributions": feature_contributions("spam", row),
+        "note": "Classifications can be wrong; obfuscated spam (e.g. 'fr33 pr1ze') is often missed.",
+    }
 
 
 @api.post("/predict/segment")
@@ -167,15 +257,38 @@ def predict_segment(x: SegmentIn):
     row = pd.DataFrame([{"Age": x.Age, "Annual Income (k$)": x.Annual_Income_k, "Spending Score (1-100)": x.Spending_Score}])
     c = int(STATE["segments"].predict(row)[0])
     rng_warn = out_of_range("segments", {"Age": x.Age, "Annual Income (k$)": x.Annual_Income_k, "Spending Score (1-100)": x.Spending_Score})
-    return {"cluster": c, "profile": STATE["meta"]["models"]["segments"]["profiles"][str(c)], "warnings": rng_warn}
+    meta = model_meta("segments")
+    return {
+        "cluster": c,
+        "profile": STATE["meta"]["models"]["segments"]["profiles"][str(c)],
+        "warnings": rng_warn,
+        "input": x.model_dump(),
+        "model": {
+            "algorithm": meta.get("model"),
+            "task": meta.get("task"),
+            "train_ranges": meta.get("train_ranges"),
+        },
+        "note": "Descriptive segments from 200 customers; k is a modelling choice.",
+    }
 
 
 @api.post("/predict/house")
 def predict_house(x: HouseIn):
     pred = float(max(0.0, STATE["house"].predict(pd.DataFrame([x.model_dump()]))[0]))
     half = STATE["meta"]["models"]["house"]["interval_90_halfwidth"]
-    return {"estimated_price": round(pred), "interval_90": [round(max(0, pred - half)), round(pred + half)],
-            "warnings": out_of_range("house", x.model_dump()) + ["DEMO: trained on synthetic data; not a valuation."]}
+    meta = model_meta("house")
+    return {
+        "estimated_price": round(pred),
+        "interval_90": [round(max(0, pred - half)), round(pred + half)],
+        "warnings": out_of_range("house", x.model_dump()) + ["DEMO: trained on synthetic data; not a valuation."],
+        "input": x.model_dump(),
+        "model": {
+            "algorithm": meta.get("model"),
+            "task": meta.get("task"),
+            "metrics_holdout": meta.get("metrics_holdout"),
+        },
+        "feature_contributions": feature_contributions("house", pd.DataFrame([x.model_dump()])),
+    }
 
 
 app.include_router(api)
